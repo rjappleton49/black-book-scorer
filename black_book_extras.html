@@ -198,7 +198,7 @@
               B. Scored on the 18th Hole?
             </label>
             <span class="text-[10px] font-bold text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200">
-              Yes = +1 Carry Fwd
+              Yes = +1 Carry Fwd (Excl. Winner)
             </span>
           </div>
           <div class="grid grid-cols-2 gap-2">
@@ -300,8 +300,8 @@
         <p class="font-extrabold">Black Book Accumulated Extras Rules:</p>
         <ul class="list-disc pl-4 space-y-0.5 text-emerald-900">
           <li><strong>Today's Total:</strong> <code>Starting Extra + Score for the Day</code>.</li>
-          <li><strong>18th Hole Bonus:</strong> <code>Yes = +1</code> added to <strong>Carry Forward</strong>.</li>
-          <li><strong>Outright Winner's Cut:</strong> <code>1 + (Score − 36, if &gt;36) + (Total Margin over 2nd)</code> subtracted from <strong>Carry Forward</strong>.</li>
+          <li><strong>18th Hole Bonus:</strong> <code>Yes = +1</code> added to <strong>Carry Forward</strong> (<strong>not</strong> awarded to the outright winner).</li>
+          <li><strong>Outright Winner's Cut:</strong> <code>(Winner Total − 2nd Post-Book Total) + (Winner Total − 2nd Total) + 1</code> subtracted from <strong>Carry Forward</strong>.</li>
           <li><strong>Tie Rule:</strong> If 2 or more tie for 1st, there is no winner, no cut for tied players, and all £2 entries are returned.</li>
         </ul>
       </div>
@@ -689,8 +689,6 @@
           const hasValidPoints = entry.played && entry.points !== null && entry.points !== '' && !Number.isNaN(Number(entry.points));
           const points = hasValidPoints ? Number(entry.points) : null;
           const scored18 = hasValidPoints ? Boolean(entry.scored18) : false;
-          const bonus18 = hasValidPoints ? (scored18 ? 1 : 0) : 0;
-          // Today's Total = Starting Extra + Score for the Day (18th hole +1 goes to Carry Forward)
           const combined = hasValidPoints ? (startExtra + points) : null;
 
           return {
@@ -701,7 +699,8 @@
             points,
             combined,
             scored18,
-            bonus18,
+            bonus18: 0,
+            postBookTotal: null,
             winnerCut: 0,
             carryForward: startExtra,
             isWinner: false,
@@ -750,6 +749,32 @@
           });
         }
 
+        // First pass: calculate 18th-hole bonus (excluded for outright winner once finalized)
+        // and post-Black-Book figure for 2nd-place comparison
+        rows.forEach(r => {
+          if (!r.played) {
+            r.carryForward = r.startExtra;
+            r.postBookTotal = null;
+            return;
+          }
+
+          const eligibleFor18Bonus = r.scored18 && !(isFinalized && r.isWinner && !isTie);
+          r.bonus18 = eligibleFor18Bonus ? 1 : 0;
+          r.postBookTotal = r.startExtra + r.points + r.bonus18;
+        });
+
+        // 2nd-place comparison using post-Black-Book totals when finalized
+        let postBookSecondScore = secondScore;
+        if (isFinalized && winnerRow && !isTie) {
+          const otherPlayed = rows
+            .filter(r => r.played && r.playerId !== winnerRow.playerId)
+            .map(r => r.postBookTotal)
+            .sort((a, b) => b - a);
+          if (otherPlayed.length > 0) {
+            postBookSecondScore = otherPlayed[0];
+          }
+        }
+
         rows.forEach(r => {
           if (!r.played) {
             r.carryForward = r.startExtra;
@@ -757,15 +782,15 @@
           }
 
           if (isFinalized && r.isWinner && !isTie) {
-            // Winner's Cut = 1 + (Today's Score - 36, if >36) + (Total Margin over 2nd)
-            const over36 = Math.max(0, r.points - 36);
-            const margin = Math.max(0, r.combined - secondScore);
-            r.winnerCut = 1 + over36 + margin;
+            // Winner's Cut = (Winner Total - 2nd Post-Book Total) + (Winner Total - 2nd Total) + 1 for winning
+            const postBookDiff = Math.max(0, r.combined - postBookSecondScore);
+            const marginOverSecond = Math.max(0, r.combined - secondScore);
+            r.winnerCut = postBookDiff + marginOverSecond + 1;
           } else {
             r.winnerCut = 0;
           }
 
-          // Carry Forward = Starting Extra + 18th Hole Bonus (+1 if Yes) - Winner's Cut
+          // Outright winner does not get +1 for the 18th hole
           r.carryForward = r.startExtra + r.bonus18 - r.winnerCut;
           runningExtra[r.playerId] = r.carryForward;
         });
@@ -1202,7 +1227,7 @@
       lines.push('*Black Book Ledger (Start | Score = Total | 18th → Carry Fwd):*');
       comp.rows.forEach(r => {
         if (r.played) {
-          const tag18 = r.scored18 ? 'Yes (+1)' : 'No';
+          const tag18 = r.bonus18 ? 'Yes (+1)' : (r.scored18 ? 'Yes' : 'No');
           const cutTag = r.winnerCut > 0 ? ` [-${r.winnerCut} cut]` : '';
           lines.push(`• ${r.name}: ${formatSignedNumber(r.startExtra)} | ${r.points} = *${r.combined}* | ${tag18}${cutTag} → *${formatSignedNumber(r.carryForward)}*`);
         } else {
@@ -1328,7 +1353,7 @@
                 🏆 Finalize &amp; Apply Cut
               </button>
             </div>
-            ${!compact ? `<p class="text-[11px] text-sky-900 font-medium">18th-hole +1 goes into Carry Forward. Tap <strong>Finalize &amp; Apply Cut</strong> once all cards are entered.</p>` : ''}
+            ${!compact ? `<p class="text-[11px] text-sky-900 font-medium">18th-hole +1 goes into Carry Forward (winners excluded). Tap <strong>Finalize &amp; Apply Cut</strong> once all cards are entered.</p>` : ''}
           </div>
         `;
       }
